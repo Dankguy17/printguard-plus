@@ -187,6 +187,9 @@ function updateSelectedCameraData(d) {
     toggleIsDetectingStatus(d.live_detection_running);
     updateDetectionButton(d.live_detection_running);
     printerTileStyle(d.printer_id !== undefined && d.printer_id !== null);
+    if (d.printer_state) {
+        updatePolledPrinterData(d.printer_state);
+    }
 }
 
 function updateCameraSelectionListData(d) {
@@ -267,14 +270,23 @@ function updatePolledDetectionData(d) {
 }
 
 function updatePolledPrinterData(d) {
+    if (!d || (d.camera_uuid && d.camera_uuid !== cameraUUID)) {
+        return;
+    }
     const nozzleTemp = d.temperatureReading?.nozzle_actual || 0;
     const bedTemp = d.temperatureReading?.bed_actual || 0;
-    const jobState = d.jobInfoResponse?.state || 'Unknown';
+    const jobState = d.jobInfoResponse?.state || d.connection_state || 'Unknown';
     updateSelectedCamerasPrinterModal(
         jobState,
         nozzleTemp,
         bedTemp
     );
+    if (d.printer_name) {
+        document.getElementById('modalPrinterName').textContent = d.printer_name;
+    }
+    if (d.printer_type || d.connection_state) {
+        document.getElementById('modalPrinterType').textContent = [d.printer_type, d.connection_state].filter(Boolean).join(' | ');
+    }
 }
 
 function fetchAndUpdateMetricsForCamera(cameraUUID) {
@@ -315,6 +327,7 @@ function fetchAndUpdateMetricsForCamera(cameraUUID) {
             majority_vote_window: data.majority_vote_window,
             printer_id: data.printer_id,
             printer_config: data.printer_config,
+            printer_state: data.printer_state,
             countdown_action: data.countdown_action
         };
         updatePolledDetectionData(metricsData);
@@ -388,7 +401,6 @@ cameraItems.forEach(item => {
             cameraUUID = cameraId;
             settingsCameraUUID.value = cameraId;
             updateCameraTitle(nickname);
-            stopPrinterStatusPolling();
             fetchAndUpdateMetricsForCamera(cameraId);
         } else {
             cameraUUID = null;
@@ -789,14 +801,13 @@ function unlinkPrinter() {
     const camUUID = settingsCameraUUID.value;
     if (!camUUID) return;
     if (confirm('Are you sure you want to unlink this printer from the camera?')) {
-        stopPrinterStatusPolling();
         fetch(`/printer/remove/${camUUID}`, {
             method: 'POST'
         })
         .then(response => response.json())
         .then(data => {
             if (data.success) {
-                fetchAndUpdateMetricsForCamera(camIdx);
+                fetchAndUpdateMetricsForCamera(camUUID);
                 alert('Printer unlinked successfully');
             } else {
                 alert('Failed to unlink printer: ' + data.error);
@@ -817,11 +828,6 @@ const printerModalClose = document.getElementById('printerModalClose');
 
 function openPrinterModal() {
     const cameraUUID = settingsCameraUUID.value;
-    fetch ('/sse/start-polling', {
-        method: 'POST',
-        headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({camera_uuid: cameraUUID})
-    });
     if (cameraUUID !== undefined && cameraUUID !== null) {
         settingsCameraUUID.value = cameraUUID;
     }
@@ -846,6 +852,9 @@ function openPrinterModal() {
             modalInfo.style.display = 'block';
             document.getElementById('modalPrinterName').textContent = data.printer_config.name;
             document.getElementById('modalPrinterType').textContent = data.printer_config.printer_type + ' | ' + data.printer_config.base_url;
+            if (data.printer_state) {
+                updatePolledPrinterData(data.printer_state);
+            }
         } else {
             modalInfo.style.display = 'none';
             formDiv.style.display = 'block';
@@ -862,18 +871,10 @@ window.openPrinterModal = openPrinterModal;
 
 printerModalClose.addEventListener('click', () => {
     printerModalOverlay.style.display = 'none';
-    stopPrinterStatusPolling();
 });
 
 function stopPrinterStatusPolling() {
-    const cameraUUID = settingsCameraUUID.value;
-    if (cameraUUID !== null && cameraUUID !== undefined) {
-        fetch('/sse/stop-polling', {
-            method: 'POST',
-            headers: {'Content-Type':'application/json'},
-            body: JSON.stringify({camera_uuid: cameraUUID})
-        });
-    }
+    return;
 }
 
 document.getElementById('modalCancelPrintBtn').addEventListener('click', () => {
@@ -916,7 +917,18 @@ document.getElementById('modalUnlinkPrinterBtn').addEventListener('click', () =>
 });
 
 document.getElementById('modalPrinterConnectionType').addEventListener('change', (e) => {
-    document.getElementById('modalOctoprintConfig').style.display = e.target.value === 'octoprint' ? 'block' : 'none';
+    const printerType = e.target.value;
+    const configSection = document.getElementById('modalOctoprintConfig');
+    const apiKeyInput = document.getElementById('modalOctoprintApiKeyInput');
+    const apiKeyLabel = document.getElementById('modalPrinterApiKeyLabel');
+    configSection.style.display = printerType ? 'block' : 'none';
+    if (printerType === 'moonraker') {
+        apiKeyLabel.textContent = 'API Key / Access Token (optional)';
+        apiKeyInput.required = false;
+    } else {
+        apiKeyLabel.textContent = 'API Key';
+        apiKeyInput.required = printerType === 'octoprint';
+    }
 });
 
 document.getElementById('linkPrinterForm')?.addEventListener('submit', async (e) => {
@@ -945,6 +957,9 @@ document.getElementById('linkPrinterForm')?.addEventListener('submit', async (e)
             alert('Please enter the API key');
             return;
         }
+    } else if (printerType === 'moonraker' && !baseUrl) {
+        alert('Please enter the base URL');
+        return;
     }
 
     submitButton.disabled = true;
@@ -967,7 +982,7 @@ document.getElementById('linkPrinterForm')?.addEventListener('submit', async (e)
         
         if (data.success) {
             console.log('Printer linked successfully, updating UI...');
-            await fetchAndUpdateMetricsForCamera(camIdx);
+            await fetchAndUpdateMetricsForCamera(cameraUUID);
             printerModalOverlay.style.display = 'none';
             document.getElementById('linkPrinterForm').reset();
             document.getElementById('modalOctoprintConfig').style.display = 'none';

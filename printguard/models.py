@@ -97,6 +97,10 @@ class PrinterTemperatures(BaseModel):
     bed_target: Optional[float] = None
 
 class PrinterState(BaseModel):
+    camera_uuid: Optional[str] = None
+    printer_name: Optional[str] = None
+    printer_type: Optional[str] = None
+    connection_state: Optional[str] = None
     jobInfoResponse: Optional[JobInfoResponse] = None
     temperatureReading: Optional[PrinterTemperatures] = None
 
@@ -108,20 +112,21 @@ class CurrentPayload(BaseModel):
 
 class PrinterType(str, Enum):
     OCTOPRINT = "octoprint"
+    MOONRAKER = "moonraker"
 
 class PrinterConfig(BaseModel):
     name: str
     printer_type: PrinterType
     camera_uuid: str
     base_url: str
-    api_key: str
+    api_key: str = ""
 
 class PrinterConfigRequest(BaseModel):
     name: str
     printer_type: PrinterType
     camera_uuid: str
     base_url: str
-    api_key: str
+    api_key: str = ""
 
 class CameraState(BaseModel):
     nickname: str

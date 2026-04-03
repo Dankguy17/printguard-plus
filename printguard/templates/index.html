@@ -228,6 +228,7 @@
                             <select id="modalPrinterConnectionType" name="printer_type" required>
                                 <option value="">Select connection type...</option>
                                 <option value="octoprint">OctoPrint</option>
+                                <option value="moonraker">Moonraker / Klipper</option>
                             </select>
                         </div>
                         <div id="modalOctoprintConfig" style="display:none;">
@@ -240,8 +241,8 @@
                                 <input type="url" id="modalOctoprintUrlInput" name="base_url" required />
                             </div>
                             <div class="form-group">
-                                <label for="modalOctoprintApiKeyInput">API Key</label>
-                                <input type="text" id="modalOctoprintApiKeyInput" name="api_key" required />
+                                <label for="modalOctoprintApiKeyInput" id="modalPrinterApiKeyLabel">API Key</label>
+                                <input type="text" id="modalOctoprintApiKeyInput" name="api_key" />
                             </div>
                         </div>
                         <button type="submit" id="modalLinkPrinterSubmit" class="start-stop-btn primary">Link Printer</button>

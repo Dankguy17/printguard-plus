@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PrintGuard Panel</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='css/universal.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', path='css/mainsail.css') }}">
+    <script id="mainsail-bootstrap" type="application/json">
+        {
+            "camera_states": {{ camera_states | tojson }},
+            "printer_states": {{ printer_states | tojson }}
+        }
+    </script>
+    <script src="{{ url_for('static', path='js/sse.js') }}" defer></script>
+    <script type="module" src="{{ url_for('static', path='js/mainsail.js') }}" defer></script>
+</head>
+<body>
+    <div id="notificationPopup" class="notification-popup" style="display:none;">
+        <div id="notificationsContainer"></div>
+    </div>
+    <main class="panel-shell">
+        <header class="panel-header">
+            <div>
+                <p class="eyebrow">PrintGuard</p>
+                <h1>Live Print Watch</h1>
+            </div>
+            <a class="open-full" href="/">Open Full UI</a>
+        </header>
+        <section id="mainsailCards" class="panel-grid"></section>
+    </main>
+</body>
+</html>

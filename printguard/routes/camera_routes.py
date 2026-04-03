@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from ..utils.camera_utils import (add_camera, find_available_serial_cameras,
                                   get_camera_state)
 from ..utils.camera_utils import remove_camera as remove_camera_util
+from ..utils.printer_utils import get_latest_printer_state
 from ..utils.shared_video_stream import get_shared_stream_manager
 from ..utils.stream_utils import generate_frames
 
@@ -48,6 +49,7 @@ async def get_camera_state_ep(request: Request, camera_uuid: str = Body(..., emb
         "sensitivity": camera_state.sensitivity,
         "printer_id": camera_state.printer_id,
         "printer_config": camera_state.printer_config,
+        "printer_state": get_latest_printer_state(camera_uuid),
         "countdown_action": camera_state.countdown_action
     }
     return response

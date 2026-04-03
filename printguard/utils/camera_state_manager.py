@@ -169,6 +169,12 @@ class CameraStateManager:
         if camera_state_ref:
             camera_state_ref.live_detection_running = False
             camera_state_ref.live_detection_task = None
+
+        try:
+            from .sse_utils import stop_and_remove_polling_task
+            stop_and_remove_polling_task(camera_uuid)
+        except (ImportError, AttributeError) as e:
+            logging.warning("Error cleaning up printer polling for camera %s: %s", camera_uuid, e)
         
         try:
             from .shared_video_stream import get_shared_stream_manager

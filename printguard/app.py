@@ -70,6 +70,12 @@ async def lifespan(app_instance: FastAPI):
         app_instance.state.model = None
         raise
     logging.debug("Camera indices set up successfully.")
+    try:
+        from .utils.printer_utils import start_all_printer_state_polling
+        await start_all_printer_state_polling()
+        logging.debug("Started linked printer polling tasks.")
+    except Exception as e:
+        logging.error("Failed to start printer polling tasks: %s", e)
     yield
     logging.debug("Cleaning up resources on shutdown...")
     try:
@@ -106,6 +112,7 @@ app.state.outbound_queue = asyncio.Queue()
 config = get_config() or {}
 app.state.subscriptions = config.get(SavedConfig.PUSH_SUBSCRIPTIONS, [])
 app.state.polling_tasks = {}
+app.state.printer_states = {}
 
 if app.debug:
     logging.basicConfig(level=logging.DEBUG)

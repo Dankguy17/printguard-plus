@@ -9,6 +9,12 @@ from ..utils.config import get_config, MIN_SSE_DISPATCH_DELAY_MS
 
 _last_dispatch_times = {}
 
+def _get_dispatch_key(packet, sse_data_type):
+    """Return a throttle key scoped to the packet when possible."""
+    if isinstance(packet, dict) and packet.get("camera_uuid"):
+        return f"{sse_data_type.value}:{packet['camera_uuid']}"
+    return sse_data_type.value
+
 async def outbound_packet_fetch():
     """Async generator yielding outbound SSE packets for clients.
 
@@ -31,7 +37,8 @@ async def append_new_outbound_packet(packet, sse_data_type: SSEDataType):
     config = get_config()
     min_sse_dispatch_delay = config.get(SavedConfig.MIN_SSE_DISPATCH_DELAY_MS, MIN_SSE_DISPATCH_DELAY_MS)
     current_time = time.time() * 1000
-    last_dispatch_time = _last_dispatch_times.get(sse_data_type, 0)
+    dispatch_key = _get_dispatch_key(packet, sse_data_type)
+    last_dispatch_time = _last_dispatch_times.get(dispatch_key, 0)
     time_since_last_dispatch = current_time - last_dispatch_time
     if time_since_last_dispatch < min_sse_dispatch_delay:
         logging.debug("Throttling SSE dispatch for %s (time since last: %.1fms)",
@@ -42,7 +49,7 @@ async def append_new_outbound_packet(packet, sse_data_type: SSEDataType):
     pkt = {"data": {"event": sse_data_type.value, "data": packet}}
     pkt_json = json.dumps(pkt)
     await app.state.outbound_queue.put(pkt_json)
-    _last_dispatch_times[sse_data_type] = current_time
+    _last_dispatch_times[dispatch_key] = current_time
 
 async def append_new_outbound_packet_force(packet, sse_data_type: SSEDataType):
     """Force append a new Server-Sent Event packet to the outbound queue, bypassing throttling.
@@ -57,7 +64,8 @@ async def append_new_outbound_packet_force(packet, sse_data_type: SSEDataType):
     pkt_json = json.dumps(pkt)
     await app.state.outbound_queue.put(pkt_json)
     current_time = time.time() * 1000
-    _last_dispatch_times[sse_data_type] = current_time
+    dispatch_key = _get_dispatch_key(packet, sse_data_type)
+    _last_dispatch_times[dispatch_key] = current_time
 
 def reset_throttle_for_data_type(sse_data_type: SSEDataType):
     """Reset the throttle timer for a specific SSE data type.
@@ -65,8 +73,10 @@ def reset_throttle_for_data_type(sse_data_type: SSEDataType):
     Args:
         sse_data_type (SSEDataType): The type of SSE event to reset throttling for.
     """
-    if sse_data_type in _last_dispatch_times:
-        del _last_dispatch_times[sse_data_type]
+    keys_to_delete = [key for key in _last_dispatch_times if str(key).startswith(sse_data_type.value)]
+    for key in keys_to_delete:
+        del _last_dispatch_times[key]
+    if keys_to_delete:
         logging.debug("Reset throttle for SSE data type: %s", sse_data_type.value)
 
 def _calculate_frame_rate(detection_history):
@@ -170,6 +180,7 @@ def stop_and_remove_polling_task(camera_uuid):
             task.task.cancel()
         logging.debug("Stopped polling task for camera UUID %s", camera_uuid)
         del app.state.polling_tasks[camera_uuid]
+        app.state.printer_states.pop(camera_uuid, None)
     else:
         logging.warning("No polling task found for camera UUID %s to stop.", camera_uuid)
 

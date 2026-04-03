@@ -3,10 +3,11 @@ import logging
 from fastapi import APIRouter, HTTPException
 
 from ..models import PrinterConfigRequest, AlertAction
-from ..utils.printer_services.octoprint import OctoPrintClient
-from ..utils.printer_utils import (get_printer_id, remove_printer,
-                                   set_printer, suspend_print_job)
+from ..utils.printer_utils import (get_printer_client, get_printer_id,
+                                   remove_printer, set_printer,
+                                   start_printer_state_polling, suspend_print_job)
 from ..utils.camera_utils import get_camera_state
+from ..utils.sse_utils import stop_and_remove_polling_task
 
 router = APIRouter()
 
@@ -26,10 +27,11 @@ async def add_printer_ep(camera_uuid: str, printer_config: PrinterConfigRequest)
         HTTPException: If printer connection test fails or configuration is invalid.
     """
     try:
-        client = OctoPrintClient(printer_config.base_url, printer_config.api_key)
+        client = get_printer_client(printer_config.model_dump())
         client.get_job_info()
         printer_id = f"{camera_uuid}_{printer_config.name.replace(' ', '_')}"
         await set_printer(camera_uuid, printer_id, printer_config.model_dump())
+        await start_printer_state_polling(camera_uuid)
         return {"success": True, "printer_id": printer_id}
     except Exception as e:
         logging.error("Error adding printer: %s", e)
@@ -51,6 +53,7 @@ async def remove_printer_ep(camera_uuid: str):
     try:
         printer_id = get_printer_id(camera_uuid)
         if printer_id:
+            stop_and_remove_polling_task(camera_uuid)
             await remove_printer(camera_uuid)
             camera_state = await get_camera_state(camera_uuid)
             camera_nickname = camera_state.nickname if camera_state else camera_uuid

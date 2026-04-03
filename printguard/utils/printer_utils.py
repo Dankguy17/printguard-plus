@@ -6,8 +6,9 @@ import requests
 from ..models import PollingTask, SavedConfig, AlertAction
 from .camera_utils import get_camera_state_sync, update_camera_state
 from .config import PRINTER_STAT_POLLING_RATE_MS, get_config
+from .printer_services.moonraker import MoonrakerClient
 from .printer_services.octoprint import OctoPrintClient
-from .sse_utils import add_polling_task, sse_update_printer_state
+from .sse_utils import add_polling_task, get_polling_task, sse_update_printer_state
 
 def get_printer_config(camera_uuid):
     """Retrieve printer configuration from camera state.
@@ -44,6 +45,31 @@ def get_printer_id(camera_uuid):
         return camera_state.printer_id
     return None
 
+def get_printer_client(printer_config):
+    """Return the configured printer service client for a camera."""
+    if not printer_config:
+        raise ValueError("Printer configuration is required.")
+    printer_type = printer_config.get("printer_type")
+    base_url = printer_config.get("base_url")
+    api_key = printer_config.get("api_key", "")
+    if printer_type == "octoprint":
+        return OctoPrintClient(base_url, api_key)
+    if printer_type == "moonraker":
+        return MoonrakerClient(base_url, api_key)
+    raise ValueError(f"Unsupported printer type: {printer_type}")
+
+def set_latest_printer_state(camera_uuid, printer_state):
+    """Store the latest printer state in memory for fast UI access."""
+    # pylint: disable=import-outside-toplevel
+    from ..app import app
+    app.state.printer_states[camera_uuid] = printer_state.model_dump()
+
+def get_latest_printer_state(camera_uuid):
+    """Retrieve the latest in-memory printer state for a camera."""
+    # pylint: disable=import-outside-toplevel
+    from ..app import app
+    return app.state.printer_states.get(camera_uuid)
+
 async def set_printer(camera_uuid, printer_id, printer_config):
     """Associate a printer with a camera and persist in state.
 
@@ -74,7 +100,7 @@ async def remove_printer(camera_uuid):
         "printer_config": None
     })
 
-async def poll_printer_state_func(client, interval, stop_event):
+async def poll_printer_state_func(client, interval, stop_event, camera_uuid, printer_config):
     """Continuously poll the printer state and send updates via SSE.
 
     Args:
@@ -85,6 +111,10 @@ async def poll_printer_state_func(client, interval, stop_event):
     while not stop_event.is_set():
         try:
             current_printer_state = client.get_printer_state()
+            current_printer_state.camera_uuid = camera_uuid
+            current_printer_state.printer_name = printer_config.get("name")
+            current_printer_state.printer_type = printer_config.get("printer_type")
+            set_latest_printer_state(camera_uuid, current_printer_state)
             await sse_update_printer_state(current_printer_state)
         except (requests.exceptions.RequestException, ConnectionError,
                 TimeoutError, ValueError) as e:
@@ -104,17 +134,33 @@ async def start_printer_state_polling(camera_uuid):
     if not camera_printer_config:
         logging.warning("No printer configuration found for camera UUID %s", camera_uuid)
         return
+    if get_polling_task(camera_uuid):
+        return
     config = get_config()
     printer_polling_rate = float(config.get(
         SavedConfig.PRINTER_STAT_POLLING_RATE_MS, PRINTER_STAT_POLLING_RATE_MS
         ) / 1000)
-    client = OctoPrintClient(
-        camera_printer_config.get('base_url'),
-        camera_printer_config.get('api_key')
+    client = get_printer_client(camera_printer_config)
+    task = asyncio.create_task(
+        poll_printer_state_func(
+            client,
+            printer_polling_rate,
+            stop_event,
+            camera_uuid,
+            camera_printer_config,
+        )
     )
-    task = asyncio.create_task(poll_printer_state_func(client, printer_polling_rate, stop_event))
     add_polling_task(camera_uuid, PollingTask(task=task, stop_event=stop_event))
     logging.debug("Started printer state polling for camera UUID %s", camera_uuid)
+
+async def start_all_printer_state_polling():
+    """Start polling for every camera that has a linked printer."""
+    # pylint: disable=import-outside-toplevel
+    from .camera_state_manager import get_camera_state_manager
+    manager = get_camera_state_manager()
+    for camera_uuid in await manager.get_all_camera_uuids():
+        if get_printer_config(camera_uuid):
+            await start_printer_state_polling(camera_uuid)
 
 def suspend_print_job(camera_uuid, action: AlertAction):
     """Pause or cancel an ongoing print job based on an alert action.
@@ -128,33 +174,29 @@ def suspend_print_job(camera_uuid, action: AlertAction):
     """
     printer_config = get_printer_config(camera_uuid)
     if printer_config:
-        if printer_config['printer_type'] == 'octoprint':
-            client = OctoPrintClient(
-                printer_config['base_url'],
-                printer_config['api_key']
-            )
-            try:
-                job_info = client.get_job_info()
-                if job_info.state != "Printing":
+        client = get_printer_client(printer_config)
+        try:
+            job_info = client.get_job_info()
+            if job_info.state.lower() not in {"printing", "paused"}:
+                return True
+            match action:
+                case AlertAction.CANCEL_PRINT:
+                    client.cancel_job()
+                    logging.debug("Print cancelled for printer %s on camera %s",
+                                    printer_config['name'], camera_uuid)
                     return True
-                match action:
-                    case AlertAction.CANCEL_PRINT:
-                        client.cancel_job()
-                        logging.debug("Print cancelled for printer %s on camera %s",
-                                        printer_config['name'], camera_uuid)
-                        return True
-                    case AlertAction.PAUSE_PRINT:
-                        client.pause_job()
-                        logging.debug("Print paused for printer %s on camera %s",
-                                        printer_config['name'], camera_uuid)
-                        return True
-                    case _:
-                        logging.debug("No action taken for printer %s on camera %s as %s",
-                                        printer_config['name'], camera_uuid, action)
-                        return True
-            except Exception as e:
-                logging.error("Error suspending print job for printer %s on camera %s: %s",
-                                printer_config['name'], camera_uuid, e)
-                return False
+                case AlertAction.PAUSE_PRINT:
+                    client.pause_job()
+                    logging.debug("Print paused for printer %s on camera %s",
+                                    printer_config['name'], camera_uuid)
+                    return True
+                case _:
+                    logging.debug("No action taken for printer %s on camera %s as %s",
+                                    printer_config['name'], camera_uuid, action)
+                    return True
+        except Exception as e:
+            logging.error("Error suspending print job for printer %s on camera %s: %s",
+                            printer_config['name'], camera_uuid, e)
+            return False
     logging.error("No printer configuration found for camera UUID %s", camera_uuid)
     return False
